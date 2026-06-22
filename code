@@ -1,0 +1,162 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <U8g2lib.h>
+
+// ---------- WIFI ----------
+const char* ssid = "apurv";
+const char* password = "apurvishu";
+
+// ---------- OLED ----------
+U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
+
+// ---------- WEB SERVER ----------
+WebServer server(80);
+
+// ---------- SENSOR ----------
+#define SOIL_PIN 34
+
+// ---------- CALIBRATION ----------
+#define DRY_VALUE 3200
+#define WET_VALUE 1400
+
+// ---------- GLOBAL ----------
+int moisturePercent = 0;
+
+// ---------- WEB PAGE ----------
+void handleRoot() {
+  String page = "<!DOCTYPE html><html><head>";
+  page += "<meta name='viewport' content='width=device-width'>";
+  page += "<meta http-equiv='refresh' content='2'>";
+  page += "<style>";
+  page += "body{font-family:Arial;text-align:center;background:#0f172a;color:white;}";
+  page += ".box{margin:30px auto;width:90%;max-width:420px;padding:20px;";
+  page += "background:#1e293b;border-radius:18px;}";
+  page += ".bar{width:100%;height:30px;background:#334155;border-radius:20px;}";
+  page += ".fill{height:100%;border-radius:20px;";
+  page += "background:linear-gradient(90deg,#22c55e,#4ade80);width:";
+  page += moisturePercent;
+  page += "%;}";
+  page += "h1{font-size:32px;}";
+  page += "h2{font-size:26px;}";
+  page += "</style></head><body>";
+
+  page += "<div class='box'>";
+  page += "<h1>SMART PLANT </h1>";
+  page += "<h2>";
+  page += moisturePercent;
+  page += "%</h2>";
+  page += "<div class='bar'><div class='fill'></div></div>";
+
+  if (moisturePercent > 60)
+    page += "<h2>Status: Healthy</h2>";
+  else if (moisturePercent > 40)
+    page += "<h2>Status: OK</h2>";
+  else if (moisturePercent > 20)
+    page += "<h2>Status: Dry</h2>";
+  else
+    page += "<h2 style='color:red'>Status: CRITICAL</h2>";
+
+  page += "</div></body></html>";
+  server.send(200, "text/html", page);
+}
+
+// ---------- OLED UI HELPERS ----------
+void drawProgressBar(int x, int y, int w, int h, int percent) {
+  u8g2.drawFrame(x, y, w, h);
+  int fill = map(percent, 0, 100, 0, w - 2);
+  u8g2.drawBox(x + 1, y + 1, fill, h - 2);
+}
+
+void drawStatusIcon(int status) {
+  int cx = 105;
+  int cy = 44;
+
+  // Face outline
+  u8g2.drawCircle(cx, cy, 12);
+
+  // Eyes
+  u8g2.drawDisc(cx - 4, cy - 4, 1);
+  u8g2.drawDisc(cx + 4, cy - 4, 1);
+
+  if (status == 0) {
+    // HAPPY
+    u8g2.drawLine(cx - 5, cy + 3, cx - 2, cy + 5);
+    u8g2.drawLine(cx - 2, cy + 5, cx + 2, cy + 5);
+    u8g2.drawLine(cx + 2, cy + 5, cx + 5, cy + 3);
+  }
+  else if (status == 1) {
+    // OK
+    u8g2.drawLine(cx - 4, cy + 4, cx + 4, cy + 4);
+  }
+  else if (status == 2) {
+    // DRY
+    u8g2.drawLine(cx - 5, cy + 6, cx - 2, cy + 4);
+    u8g2.drawLine(cx - 2, cy + 4, cx + 2, cy + 4);
+    u8g2.drawLine(cx + 2, cy + 4, cx + 5, cy + 6);
+  }
+  else {
+    // CRITICAL
+    u8g2.drawLine(cx - 4, cy + 4, cx + 4, cy + 8);
+    u8g2.drawLine(cx + 4, cy + 4, cx - 4, cy + 8);
+  }
+}
+
+void updateOLED() {
+  u8g2.clearBuffer();
+
+  // Title
+  u8g2.setFont(u8g2_font_6x12_tf);
+  u8g2.drawStr(28, 12, "SMART PLANT");
+
+  // Big Percentage
+  u8g2.setFont(u8g2_font_logisoso24_tf);
+  String txt = String(moisturePercent) + "%";
+  u8g2.drawStr(20, 42, txt.c_str());
+
+  // Progress bar
+  drawProgressBar(10, 48, 80, 10, moisturePercent);
+
+  // Status
+  int status;
+  if (moisturePercent > 60) status = 0;
+  else if (moisturePercent > 40) status = 1;
+  else if (moisturePercent > 20) status = 2;
+  else status = 3;
+
+  drawStatusIcon(status);
+
+  u8g2.sendBuffer();
+}
+
+// ---------- SETUP ----------
+void setup() {
+  Serial.begin(115200);
+  u8g2.begin();
+ 
+
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi Connected");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+
+  server.on("/", handleRoot);
+  server.begin();
+}
+
+// ---------- LOOP ----------
+void loop() {
+  server.handleClient();
+
+  int raw = analogRead(SOIL_PIN);
+  moisturePercent = map(raw, DRY_VALUE, WET_VALUE, 0, 100);
+  moisturePercent = constrain(moisturePercent, 0, 100);
+
+  updateOLED();
+  delay(1000);
+}
